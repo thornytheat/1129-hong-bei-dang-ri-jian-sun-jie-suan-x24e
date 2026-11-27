@@ -12,6 +12,7 @@
 | M4 折价区间 | 复核校准误差、库存风险上界和工况距离 | 运行证据第 4 段 | `src/bakerylot/markdown_bands/contracts.py` `src/bakerylot/markdown_bands/analysis.py` `src/bakerylot/markdown_bands/service.py` | `tests/test_markdown_bands.py` |
 | M5 促销限量 | 按柜台和商品占用折扣预算与授予量 | 运行证据第 5 段 | `src/bakerylot/shelf_action/contracts.py` `src/bakerylot/shelf_action/analysis.py` `src/bakerylot/shelf_action/service.py` | `tests/test_shelf_action.py` |
 | M6 日结汇总 | 核对现金、抵扣券和授予额度，跟踪待查单 | 运行证据第 6 段 | `src/bakerylot/drawer_close/contracts.py` `src/bakerylot/drawer_close/analysis.py` `src/bakerylot/drawer_close/service.py` | `tests/test_drawer_close.py` |
+| 预算试算 | 逐日盲评新旧预算组合，按错折判定柜台资格并共预算重算 | 促销限量环节证据与 `budget_trial` 结果块 | `src/bakerylot/budget_trial/contracts.py` `src/bakerylot/budget_trial/analysis.py` `src/bakerylot/budget_trial/live.py` `src/bakerylot/budget_trial/service.py` | `tests/test_budget_trial.py` `tests/test_budget_replay.py` `tests/test_budget_pipeline.py` |
 
 ## 陷阱登记
 
@@ -26,3 +27,8 @@
 | TRAP-43 | 校准桶没有验证样本 | 空集合误显示为百分之零 | 用 None 明示不可用并挂起审批 | `src/bakerylot/markdown_bands/analysis.py` | `tests/test_markdown_bands.py::test_no_validation_history_has_explicit_state` |
 | TRAP-44 | 当前样本远超历史支持 | 相信高销量误把余货放行 | 分位误差区间并拒绝超距离样本 | `src/bakerylot/markdown_bands/analysis.py` | `tests/test_markdown_bands.py::test_distribution_shift_holds_high_forecast` |
 | TRAP-53 | 一条与多条库存合并推断 | 按推断批重估缩放参数 | 存储不可变训练矩并逐样本计算 | `src/bakerylot/leftover_curve/analysis.py` | `tests/test_leftover_curve.py::test_mixed_batches_do_not_shift_predictions` |
+| TRAP-61 | 回放当天才记账的销量 | 把未来实销偷当作评分标签 | 业务日与记账日双重截断，迟到与删失炉次整笔留作验收 | `src/bakerylot/budget_trial/analysis.py` | `tests/test_budget_replay.py::test_late_posted_sales_are_held_for_acceptance_not_scored` |
+| TRAP-62 | 新组合覆盖更多滞销但错折上升 | 只看覆盖件数就全店切换 | 按柜台同批实销对账错折，错折增加或覆盖减少的柜台沿用旧策略 | `src/bakerylot/budget_trial/analysis.py` | `tests/test_budget_trial.py::test_station_with_rising_wrong_discount_keeps_legacy_strategy` |
+| TRAP-63 | 两策略共用预算被重复占用 | 新组合花到旧柜台已留的额度 | 旧柜台先按旧授权照留，新组合只在剩余预算内分配 | `src/bakerylot/budget_trial/live.py` | `tests/test_budget_trial.py::test_new_combo_only_spends_residual_budget_after_legacy_hold` |
+| TRAP-64 | 柜台缺同批可比实销 | 凭全局结论给该柜台切换策略 | 不产生资格结论，当班侧默认该柜台沿用旧策略 | `src/bakerylot/budget_trial/live.py` | `tests/test_budget_trial.py::test_missing_comparable_sales_defaults_every_counter_to_legacy` |
+| TRAP-65 | 历史商品缺有效标价 | 价格键缺失导致回放崩溃 | 缺价或冷启动商品挂起折价审批，不进入评分 | `src/bakerylot/budget_trial/analysis.py` | `tests/test_budget_replay.py::test_sku_without_price_mapping_is_suspended_without_crashing` |

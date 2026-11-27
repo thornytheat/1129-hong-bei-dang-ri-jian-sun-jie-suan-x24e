@@ -16,7 +16,7 @@ docker compose up --build -d
 - 损耗核算 `waste_reconcile`
 - 余货拟合 `leftover_curve`
 - 折价区间 `markdown_bands`
-- 促销限量 `shelf_action`
+- 促销限量 `shelf_action`（含新预算组合柜台试算 `budget_trial` 的逐柜台证据）
 - 日结汇总 `drawer_close`
 
 ## 查看运行结果

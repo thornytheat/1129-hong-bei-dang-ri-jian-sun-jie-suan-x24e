@@ -9,6 +9,7 @@ from .leftover_curve import service as demand
 from .markdown_bands import service as uncertainty
 from .shelf_action import service as approvals
 from .drawer_close import service as closing
+from .budget_trial import service as budget_trial
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -88,18 +89,47 @@ def run(capacity: int | None = None, *, dataset: Path | None = None) -> dict:
         requests.records, budget * 100, config["per_counter_sku"]
     )
     comparison = approvals.discount_breakdown(requests.records, rows, diagnostics)
+    # 历史价格按商品取有效炉次的标价（零价、缺价不会进入映射）。
+    valid_prices = {}
+    for ticket in current:
+        if ticket.price_cents > 0:
+            valid_prices.setdefault(ticket.sku, ticket.price_cents)
+    trial = budget_trial.run_trial(
+        history.records, requests.records, rows,
+        cutoff_day=config["day"], days=6,
+        price_by_sku=valid_prices,
+        markdown_pct=config["markdown_pct"],
+        per_counter_sku=config["per_counter_sku"],
+        budget_cents=budget * 100,
+        coverage=config["coverage"],
+    )
     trials, denied = demand.recent_replay(
         history.records, config["day"],
         {(ticket.station, ticket.sku) for ticket in current}, 6
     )
     replay = demand.replay_summary(trials)
     transfer_check = demand.replay_held_stations(history.records, config["day"])
+    lot_trials = trial["trials"]
+    trial_counter_records = [line.evidence() for line in trial["counters"]]
+    trial_trial_records = [line.evidence() for line in lot_trials]
+    trial_acceptance = [line.evidence() for line in trial["acceptance"]]
+    trial_summary = {
+        "回放窗口": f"近 6 个已结束业务日（第 {config['day'] - 6}–{config['day'] - 1} 日）",
+        "参与评分炉次": len(lot_trials),
+        "留作验收行": len(trial["acceptance"]),
+        "可启用新组合柜台": sum(1 for line in trial["counters"] if line.eligible),
+        "沿用旧策略柜台": sum(1 for line in trial["counters"] if not line.eligible),
+        "旧策略预留（分）": trial["legacy_reserved"],
+        "试算混合预留（分）": trial["trial_reserved"],
+        "旧策略错折合计": sum(line.old_wrong for line in lot_trials),
+        "新组合错折合计": sum(line.new_wrong for line in lot_trials),
+    }
     stages = [
         stage("炉次流水", f"截止前仍可售 {len(current)} 炉，需查 {len(current_errors) + len(intake.rejected)} 条", [ovens.lot_clock(ticket, config["minute"]) for ticket in current] + current_errors + [x.evidence() for x in intake.rejected]),
         stage("损耗核算", f"已处理 {ledger.read_count} 条变动，报损及捐赠 {totals['disposed']} 件", usable + ledger_errors),
         stage("余货拟合", f"按 {len(training)} 种商品独立拟合尾段销量", forecasts + replay + transfer_check + denied),
         stage("折价区间", f"批准前核对 {len(forecasts)} 个区间和历史距离", [{"商品": sku, **uncertainty.summarize(model[1])} for sku, model in training.items()]),
-        stage("促销限量", f"按 ¥{budget} 上限预留 ¥{used/100:.2f}", rows + [diagnostics.evidence()] + comparison + approvals.stock_movements(rows)),
+        stage("促销限量", f"按 ¥{budget} 上限预留 ¥{used/100:.2f}", rows + [diagnostics.evidence()] + comparison + approvals.stock_movements(rows) + [trial_summary] + trial_counter_records + trial_trial_records + trial_acceptance + list(trial["suspended"])),
         stage("日结汇总", f"{receipts_summary['approved']} 张收据验证通过，{receipts_summary['exceptions']} 张待查", receipts + [line.evidence() for line in cashbook] + coupon_issues),
     ]
     series = [{"label": row["lot"], "value": row["at_risk"]} for row in sorted(rows, key=lambda row: row["lot"])[:12]]
@@ -110,4 +140,14 @@ def run(capacity: int | None = None, *, dataset: Path | None = None) -> dict:
             "rows": rows, "series": series, "stages": stages, "audit_id": audit_id, "ranking_scenario": {
                 "budget_cents": budget * 100, "comparison": comparison,
                 "reservations": approvals.burn_curve(rows),
-            }, "model_replay": [trial.evidence() for trial in trials]}
+            }, "model_replay": [trial_obj.evidence() for trial_obj in trials],
+            "budget_trial": {
+                "summary": trial_summary,
+                "counters": trial_counter_records,
+                "trials": trial_trial_records,
+                "acceptance": trial_acceptance,
+                "suspended": list(trial["suspended"]),
+                "blended_rows": trial["blended_rows"],
+                "legacy_reserved_cents": trial["legacy_reserved"],
+                "trial_reserved_cents": trial["trial_reserved"],
+            }}
